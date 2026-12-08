@@ -250,10 +250,9 @@ CARD_A = rrect_mask(R.SCR_W, R.SCR_H, CARD_R)
 CARD_EDGE = rrect_outline(R.SCR_W, R.SCR_H, CARD_R, 3)
 PROFIT_W = (R.SCR_W / 2, 1566.0)            # card world coords
 NUMBER_W = (800.0, 1566.0)
-CLOCK_W = (R.CLK_X - R.BZ + R.CLK_W / 2, R.CLK_Y - R.BZ + R.CLK_H / 2)
 
 
-def card_canvas(rec, idx, hl=0.0, hlc=0.0):
+def card_canvas(rec, idx, hl=0.0):
     rgb = src60(rec, idx).copy()
     if hl > 0:
         lab = TRACK60.get(f'{rec}_{idx}')
@@ -261,10 +260,6 @@ def card_canvas(rec, idx, hl=0.0, hlc=0.0):
             y, x = (lab - 1553) + 1534, 12
             add(rgb, R.HL_GLOW[..., None] * RED * (1.4 * hl), x - 40, y - 40)
             blend(rgb, np.broadcast_to(RED, R.HL_OUT.shape + (3,)), R.HL_OUT * hl, x, y)
-    if hlc > 0:
-        cx, cy = R.CLK_X - R.BZ, R.CLK_Y - R.BZ
-        add(rgb, R.CLK_GLOW[..., None] * RED * (1.3 * hlc), cx - 40, cy - 40)
-        blend(rgb, np.broadcast_to(RED, R.CLK_OUT.shape + (3,)), R.CLK_OUT * hlc, cx, cy)
     return rgb, CARD_A
 
 
@@ -280,15 +275,15 @@ def cam(s, anchor, out, rotz=0.0, roty=0.0, rotx=0.0, f=1700.0):
     return T1 @ P @ Rz @ S @ T0
 
 
-def screen(dst, kind, rec, idx, M, alpha=1.0, hl=0.0, hlc=0.0, mb=(0, 0), rim=(1.0, 0.6), shadow=0.65, edge=0.0,
+def screen(dst, kind, rec, idx, M, alpha=1.0, hl=0.0, mb=(0, 0), rim=(1.0, 0.6), shadow=0.65, edge=0.0,
            blur=0.0):
     """Composite a card or phone with homography M. Returns M."""
     if alpha <= 0.004:
         return M
     if kind == 'phone':
-        rgb, a = R.phone_canvas(rec, idx, hl, 0.0, hlc)
+        rgb, a = R.phone_canvas(rec, idx, hl, 0.0, 0.0)
     else:
-        rgb, a = card_canvas(rec, idx, hl, hlc)
+        rgb, a = card_canvas(rec, idx, hl)
     prem = np.dstack([rgb * a[..., None], a])
     s_est = math.sqrt(abs(np.linalg.det(M[:2, :2])))
     out = cv2.warpPerspective(prem, M, (W, H), flags=cv2.INTER_AREA if s_est < 0.9 else cv2.INTER_LINEAR,
@@ -318,25 +313,6 @@ def screen(dst, kind, rec, idx, M, alpha=1.0, hl=0.0, hlc=0.0, mb=(0, 0), rim=(1
 def wpt(M, p):
     v = M @ np.array([p[0], p[1], 1.0])
     return v[0] / v[2], v[1] / v[2]
-
-
-def clock_tag(dst, M, kind, alpha, side='below'):
-    """Red tag pointing at the phone's own status-bar clock."""
-    if alpha <= 0.01 or M is None:
-        return
-    if kind == 'phone':
-        p = wpt(M, (R.CLK_X + R.CLK_W / 2, R.CLK_Y + R.CLK_H))
-    else:
-        p = wpt(M, (CLOCK_W[0], CLOCK_W[1] + R.CLK_H / 2))
-    x, y = p
-    tw = text_w('PHONE CLOCK', NB, 22, 0.12)
-    bw, bh = tw + 28, 40
-    m = rrect_mask(bw, bh, 20)
-    x0 = int(x - 30)
-    y0 = int(y + 14)
-    blend(dst, np.broadcast_to(RED, (bh, bw, 3)), m * alpha, x0, y0)
-    cv2.line(dst, (int(x), int(y + 2)), (int(x), y0), tuple(float(c) * alpha for c in RED), 2, cv2.LINE_AA)
-    T(dst, 'PHONE CLOCK', NB, 22, INK, x=x0 + 14, cy=y0 + bh / 2, alpha=alpha, tracking=0.12)
 
 
 # ---------------------------------------------------------------- telemetry (consistent counter system)
@@ -495,12 +471,10 @@ def scene_cp1(t):
     top = lerp(205, 960 - PROFIT_W[1] * (1000 / R.SCR_W), pan)
     rz = lerp(5, 0, s_in)
     idx = int(min(max(372 + (t - CP1) * FPS, 372), 574))
-    hlc = eo3(prog(t, 3.55, 3.85)) * (1 - prog(t, 4.35, 4.5))
     hl = eo3(prog(t, COUNT1[0], COUNT1[0] + 0.3))
     M = cam(s, (R.SCR_W / 2, 0), (540 + xoff, top), rotz=rz)
-    screen(f, 'card', 1, idx, M, hl=hl * (0.8 + 0.2 * math.sin(t * 7)), hlc=hlc, mb=(whip_v * -1250 * 0.5, pan_v * -1300 * 0.3),
+    screen(f, 'card', 1, idx, M, hl=hl * (0.8 + 0.2 * math.sin(t * 7)), mb=(whip_v * -1250 * 0.5, pan_v * -1300 * 0.3),
            rim=(1.2, 0.5), shadow=0.0)
-    clock_tag(f, M, 'card', hlc)
     # phase 1 type: lower third over a scrim
     p1 = 1 - eo3(prog(t, CP1_PAN[0] - 0.05, CP1_PAN[0] + 0.25))
     scrim(f, 0.97 * p1, 1020, 1240, top=False)
@@ -571,11 +545,9 @@ def scene_cp2(t):
         ox, oy = lerp(ox, 700, push), lerp(oy, 960, push)
         roty, rotz = lerp(roty, 0, push), lerp(rotz, 0, push)
         hl = eo3(prog(t, 8.15, 8.45))
-        hlc = eo3(prog(t, 8.2, 8.5)) * (1 - push)
         vx = (eo5(prog(t + 1 / FPS, *PHONE2_IN)) - pin) * -525
         M = cam(s, anchor, (ox, oy), rotz, roty)
-        screen(f, 'phone', 2, idx, M, hl=hl * (0.8 + 0.2 * math.sin(t * 7)), hlc=hlc, mb=(vx * 1.2, 0), rim=(1.4, 0.7))
-        clock_tag(f, M, 'phone', hlc)
+        screen(f, 'phone', 2, idx, M, hl=hl * (0.8 + 0.2 * math.sin(t * 7)), mb=(vx * 1.2, 0), rim=(1.4, 0.7))
         # impact: light burst behind the phone
         if t >= COUNT2[1]:
             k = math.exp(-(t - COUNT2[1]) * 3)
@@ -624,11 +596,9 @@ def scene_cp3(t):
     rotz = lerp(0, -5, pull)
     off = prog(t, *CP3_OFF)
     hl = 1.0 if t < CP3_PULL[0] else eo3(prog(t, 13.2, 13.5))
-    hlc = eo3(prog(t, 13.25, 13.55)) * (1 - off)
     M = cam(s, anchor, out, rotz=rotz)
-    screen(f, 'phone', 3, 4, M, hl=hl * (0.85 + 0.15 * math.sin(t * 6)), hlc=hlc, mb=(0, pull_v * 900), rim=(0.7, 1.6),
+    screen(f, 'phone', 3, 4, M, hl=hl * (0.85 + 0.15 * math.sin(t * 6)), mb=(0, pull_v * 900), rim=(0.7, 1.6),
            shadow=0.7 * pull)
-    clock_tag(f, M, 'phone', hlc * prog(t, 13.25, 13.55))
     # macro-phase typography over a top scrim
     ma = 1 - eo3(prog(t, CP3_PULL[0], CP3_PULL[0] + 0.35))
     if ma > 0:
@@ -746,11 +716,9 @@ def scene_fin(t):
         idx = int(min(max(336 + (t - 20.8) * FPS, 336), 476))
         oy = lerp(2600, 432 + s * 1596, pin)
         hl = eo3(prog(t, 21.45, 21.75))
-        hlc = eo3(prog(t, 21.55, 21.85)) * (1 - prog(t, *FIN_OUT))
         vy = (eo5(prog(t + 1 / FPS, FIN_MOVE[0] + 0.1, FIN_MOVE[1])) - pin) * -2000
         M = cam(s, (R.PH_W / 2, R.BZ + 1566), (540, oy), rotz=lerp(-6, 0, pin), rotx=lerp(-25, 0, pin))
-        screen(f, 'phone', 4, idx, M, hl=hl * (0.8 + 0.2 * math.sin(t * 7)), hlc=hlc, mb=(0, vy), rim=(1.6, 0.6))
-        clock_tag(f, M, 'phone', hlc)
+        screen(f, 'phone', 4, idx, M, hl=hl * (0.8 + 0.2 * math.sin(t * 7)), mb=(0, vy), rim=(1.6, 0.6))
         T(f, 'Recorded closed profit for one trading day. Not a guaranteed or typical return.', SB, 23, DIM, cx=540, cy=1815,
           alpha=prog(t, 21.6, 22.0))
     # hero number block: centre -> top
